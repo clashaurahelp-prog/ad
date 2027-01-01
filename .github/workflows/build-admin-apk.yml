@@ -54,21 +54,24 @@ jobs:
             '    id("com.google.gms.google-services") version "4.4.2" apply false' \
             '}' > build.gradle.kts
 
-      - name: Verify Firebase
-        run: |
-          grep -q 'com.clash.admin' admin/google-services.json
-          echo "Firebase admin package found"
+          printf '%s\n' \
+            'android.useAndroidX=true' \
+            'android.enableJetifier=true' \
+            'org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8' \
+            > gradle.properties
 
-      - name: Fix staff account save conflict
+      - name: Verify Firebase package
         run: |
-          perl -0pi -e 's/"role" to role, "deposited" to 0, "winning" to 0, "earnings" to 0, "payouts" to 0, "referralCode" to un, "createdAt" to now\),/"role" to role, "deposited" to 0, "winning" to 0, "earnings" to 0, "payouts" to 0, "referralCode" to un, "createdAt" to now,\n                    "staffPermissions" to if (role == "staff") StaffAccess.emptyGrants() else null),/' admin/src/main/java/com/clash/admin/AdminCore.kt
+          grep -q '"package_name": "com.clash.admin"' admin/google-services.json
+          echo "Firebase configuration verified"
 
-          perl -0pi -e 's/\n\s*if \(role == "staff"\) ups\["users\/\$uid\/staffPermissions"\] = StaffAccess\.emptyGrants\(\)//' admin/src/main/java/com/clash/admin/AdminCore.kt
-
-      - name: Fix ImgUpload coroutine calls
+      - name: Fix staff creation conflict
         run: |
-          perl -0pi -e 's/private fun base\(\): String/private suspend fun base(): String/' admin/src/main/java/com/clash/admin/ImgUpload.kt
-          perl -0pi -e 's/URL\(base\(\) \+/URL(kotlinx.coroutines.runBlocking { base() } +/' admin/src/main/java/com/clash/admin/ImgUpload.kt
+          python3 -c 'from pathlib import Path; p=Path("admin/src/main/java/com/clash/admin/AdminCore.kt"); s=p.read_text(); old="\"role\" to role, \"deposited\" to 0, \"winning\" to 0, \"earnings\" to 0, \"payouts\" to 0, \"referralCode\" to un, \"createdAt\" to now),"; new="\"role\" to role, \"deposited\" to 0, \"winning\" to 0, \"earnings\" to 0, \"payouts\" to 0, \"referralCode\" to un, \"createdAt\" to now,\\n                    \"staffPermissions\" to if (role == \"staff\") StaffAccess.emptyGrants() else null),"; assert old in s, "User map pattern not found"; s=s.replace(old,new,1); s=s.replace("\n            if (role == \"staff\") ups[\"users/$uid/staffPermissions\"] = StaffAccess.emptyGrants()",""); p.write_text(s); print("Staff fix applied")'
+
+      - name: Fix ImgUpload coroutine error
+        run: |
+          python3 -c 'from pathlib import Path; p=Path("admin/src/main/java/com/clash/admin/ImgUpload.kt"); s=p.read_text(); s=s.replace("private fun base(): String","private suspend fun base(): String",1); s=s.replace("URL(base() +","URL(kotlinx.coroutines.runBlocking { base() } +"); p.write_text(s); print("ImgUpload fix applied")'
 
       - name: Install Gradle wrapper
         run: |
