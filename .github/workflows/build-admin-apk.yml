@@ -1,10 +1,10 @@
-name: Build Admin APK
+name: Build Staff Admin APK
 
 on:
   workflow_dispatch:
 
 jobs:
-  build-admin:
+  build-staff:
     runs-on: ubuntu-latest
 
     steps:
@@ -25,7 +25,22 @@ jobs:
           test -f admin/build.gradle.kts
           test -f admin/google-services.json
 
-      - name: Create Gradle files
+      - name: Rename app and package
+        run: |
+          set -e
+
+          grep -rlZ 'com.clash.admin' admin \
+            | xargs -0 -r sed -i 's/com\.clash\.admin/com.staff.clashhub/g'
+
+          grep -rlZ 'PLAYT20 Admin' admin \
+            | xargs -0 -r sed -i 's/PLAYT20 Admin/Staff/g'
+
+          grep -q 'com.staff.clashhub' admin/build.gradle.kts
+          grep -q 'com.staff.clashhub' admin/google-services.json
+
+          echo "Package and Firebase configuration verified"
+
+      - name: Create Gradle project files
         run: |
           printf '%s\n' \
             'pluginManagement {' \
@@ -44,7 +59,7 @@ jobs:
             '    }' \
             '}' \
             '' \
-            'rootProject.name = "AdminBuild"' \
+            'rootProject.name = "StaffBuild"' \
             'include(":admin")' > settings.gradle.kts
 
           printf '%s\n' \
@@ -60,37 +75,30 @@ jobs:
             'org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8' \
             > gradle.properties
 
-      - name: Verify Firebase
+      - name: Fix staff account Firebase update
         run: |
-          grep -q '"package_name": "com.clash.admin"' admin/google-services.json
-          echo "Firebase configuration OK"
+          python3 -c 'from pathlib import Path; p=Path("admin/src/main/java/com/staff/clashhub/AdminCore.kt"); s=p.read_text(); old="try { db.updateChildren(ups).await() }"; new="try { db.updateChildren(ups).await(); if (role == \"staff\") db.child(\"users/$uid/staffPermissions\").setValue(StaffAccess.emptyGrants()).await() }"; assert old in s, "Account save block not found"; s=s.replace(old,new,1); old2="\n            if (role == \"staff\") ups[\"users/$uid/staffPermissions\"] = StaffAccess.emptyGrants()"; s=s.replace(old2,"",1); p.write_text(s); print("Staff Firebase update fixed")'
 
-      - name: Fix staff creation safely
+      - name: Fix ImgUpload coroutine issue
         run: |
-          python3 -c 'from pathlib import Path; p=Path("admin/src/main/java/com/clash/admin/AdminCore.kt"); s=p.read_text(); old="try { db.updateChildren(ups).await() }"; new="try { db.updateChildren(ups).await(); if (role == \"staff\") db.child(\"users/$uid/staffPermissions\").setValue(StaffAccess.emptyGrants()).await() }"; assert s.count(old)==1, "Expected staff save block not found"; p.write_text(s.replace(old,new,1)); print("Staff save fixed")'
-
-          python3 -c 'from pathlib import Path; p=Path("admin/src/main/java/com/clash/admin/AdminCore.kt"); s=p.read_text(); old="            if (role == \"staff\") ups[\"users/$uid/staffPermissions\"] = StaffAccess.emptyGrants()\n"; p.write_text(s.replace(old,"",1)); print("Conflicting child update removed")'
-
-      - name: Fix ImgUpload suspend functions
-        run: |
-          python3 -c 'from pathlib import Path; p=Path("admin/src/main/java/com/clash/admin/ImgUpload.kt"); s=p.read_text(); s=s.replace("private fun base(): String","private suspend fun base(): String",1); s=s.replace("private fun send(bytes: ByteArray, type: String, refId: String, token: String)","private suspend fun send(bytes: ByteArray, type: String, refId: String, token: String)",1); p.write_text(s); print("ImgUpload fixed")'
+          python3 -c 'from pathlib import Path; p=Path("admin/src/main/java/com/staff/clashhub/ImgUpload.kt"); s=p.read_text(); s=s.replace("private fun base(): String","private suspend fun base(): String",1); s=s.replace("private fun send(bytes: ByteArray, type: String, refId: String, token: String)","private suspend fun send(bytes: ByteArray, type: String, refId: String, token: String)",1); p.write_text(s); print("ImgUpload fixed")'
 
       - name: Install Gradle wrapper
         run: |
           gradle wrapper --gradle-version 8.7
           chmod +x gradlew
 
-      - name: Build Admin APK
+      - name: Build Staff APK
         run: ./gradlew :admin:assembleDebug --no-daemon --stacktrace
 
-      - name: Verify APK
+      - name: Verify Staff APK
         run: |
           test -f admin/build/outputs/apk/debug/admin-debug.apk
           ls -lh admin/build/outputs/apk/debug/admin-debug.apk
 
-      - name: Upload Admin APK
+      - name: Upload Staff APK
         uses: actions/upload-artifact@v4
         with:
-          name: Admin-APK
+          name: Staff-APK
           path: admin/build/outputs/apk/debug/admin-debug.apk
           if-no-files-found: error
