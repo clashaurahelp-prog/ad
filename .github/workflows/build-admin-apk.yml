@@ -17,7 +17,7 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Locate and extract admin ZIP
+      - name: Extract admin ZIP
         run: |
           set -e
 
@@ -27,66 +27,49 @@ jobs:
             ZIP_FILE="$(find . -maxdepth 1 -type f -iname '*.zip' -print -quit)"
           fi
 
-          if [ -z "$ZIP_FILE" ]; then
-            echo "No ZIP file found in repository root"
-            ls -la
-            exit 1
-          fi
+          test -n "$ZIP_FILE"
 
-          echo "Using ZIP: $ZIP_FILE"
           rm -rf extracted admin
           mkdir extracted
           unzip -q -o "$ZIP_FILE" -d extracted
 
           MODULE_BUILD="$(find extracted -type f -name 'build.gradle.kts' -print -quit)"
-
-          if [ -z "$MODULE_BUILD" ]; then
-            echo "build.gradle.kts not found inside ZIP"
-            find extracted -maxdepth 5 -type f | head -100
-            exit 1
-          fi
+          test -n "$MODULE_BUILD"
 
           MODULE_DIR="$(dirname "$MODULE_BUILD")"
-          echo "Android module: $MODULE_DIR"
-
           cp -a "$MODULE_DIR" admin
+
+          if [ -f admin/google-service.json ]; then
+            mv admin/google-service.json admin/google-services.json
+          fi
 
           if [ ! -f admin/google-services.json ]; then
             FIREBASE_FILE="$(find extracted -type f -name 'google-services.json' -print -quit)"
-
-            if [ -z "$FIREBASE_FILE" ]; then
-              echo "google-services.json not found"
-              exit 1
-            fi
-
+            test -n "$FIREBASE_FILE"
             cp "$FIREBASE_FILE" admin/google-services.json
           fi
 
           test -f admin/build.gradle.kts
           test -f admin/google-services.json
 
-      - name: Rename app to Staff and package to com.staff.clashhub
+      - name: Rename app to Staff
         run: |
           set -e
 
           find admin -type f \
             \( -name '*.kt' -o -name '*.kts' -o -name '*.xml' -o -name '*.json' \) \
-            -print0 \
-            | xargs -0 -r sed -i \
+            -print0 | xargs -0 -r sed -i \
             's/com\.clash\.admin/com.staff.clashhub/g'
 
           find admin -type f \
             \( -name '*.kt' -o -name '*.kts' -o -name '*.xml' \) \
-            -print0 \
-            | xargs -0 -r sed -i \
+            -print0 | xargs -0 -r sed -i \
             's/PLAYT20 Admin/Staff/g'
 
           grep -q 'com.staff.clashhub' admin/build.gradle.kts
           grep -q 'com.staff.clashhub' admin/google-services.json
 
-          echo "Staff package verified"
-
-      - name: Create root Gradle files
+      - name: Create Gradle files
         run: |
           printf '%s\n' \
             'pluginManagement {' \
@@ -121,44 +104,33 @@ jobs:
             'org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8' \
             > gradle.properties
 
-      - name: Fix staff Firebase save conflict
+      - name: Fix staff Firebase save
         run: |
           set -e
 
-          CORE_FILE="$(find admin/src/main/java -type f -name 'AdminCore.kt' -print -quit)"
-
-          if [ -z "$CORE_FILE" ]; then
-            echo "AdminCore.kt not found"
-            exit 1
-          fi
-
+          CORE_FILE="$(find admin/src/main/java -name 'AdminCore.kt' -print -quit)"
+          test -n "$CORE_FILE"
           export CORE_FILE
 
-          python3 -c 'import os; from pathlib import Path; p=Path(os.environ["CORE_FILE"]); s=p.read_text(); old="try { db.updateChildren(ups).await() }"; new="try { db.updateChildren(ups).await(); if (role == \"staff\") db.child(\"users/$uid/staffPermissions\").setValue(StaffAccess.emptyGrants()).await() }"; assert old in s, "Account save block not found"; s=s.replace(old,new,1); old2="\n            if (role == \"staff\") ups[\"users/$uid/staffPermissions\"] = StaffAccess.emptyGrants()"; s=s.replace(old2,"",1); p.write_text(s); print("Staff Firebase fix applied")'
+          python3 -c 'import os; from pathlib import Path; p=Path(os.environ["CORE_FILE"]); s=p.read_text(); old="try { db.updateChildren(ups).await() }"; new="try { db.updateChildren(ups).await(); if (role == \"staff\") db.child(\"users/$uid/staffPermissions\").setValue(StaffAccess.emptyGrants()).await() }"; assert old in s, "Save block not found"; s=s.replace(old,new,1); old2="\n            if (role == \"staff\") ups[\"users/$uid/staffPermissions\"] = StaffAccess.emptyGrants()"; s=s.replace(old2,"",1); p.write_text(s)'
 
-      - name: Fix ImgUpload coroutine code
+      - name: Fix ImgUpload
         run: |
           set -e
 
-          IMG_FILE="$(find admin/src/main/java -type f -name 'ImgUpload.kt' -print -quit)"
-
-          if [ -z "$IMG_FILE" ]; then
-            echo "ImgUpload.kt not found"
-            exit 1
-          fi
-
+          IMG_FILE="$(find admin/src/main/java -name 'ImgUpload.kt' -print -quit)"
+          test -n "$IMG_FILE"
           export IMG_FILE
 
-          python3 -c 'import os; from pathlib import Path; p=Path(os.environ["IMG_FILE"]); s=p.read_text(); s=s.replace("private fun base(): String","private suspend fun base(): String",1); s=s.replace("private fun send(bytes: ByteArray, type: String, refId: String, token: String)","private suspend fun send(bytes: ByteArray, type: String, refId: String, token: String)",1); p.write_text(s); print("ImgUpload fix applied")'
+          python3 -c 'import os; from pathlib import Path; p=Path(os.environ["IMG_FILE"]); s=p.read_text(); s=s.replace("private fun base(): String","private suspend fun base(): String",1); s=s.replace("private fun send(bytes: ByteArray, type: String, refId: String, token: String)","private suspend fun send(bytes: ByteArray, type: String, refId: String, token: String)",1); p.write_text(s)'
 
-      - name: Install Gradle wrapper
+      - name: Install Gradle
         run: |
           gradle wrapper --gradle-version 8.7
           chmod +x gradlew
 
       - name: Build Staff APK
-        run: |
-          ./gradlew :admin:assembleDebug --no-daemon --stacktrace
+        run: ./gradlew :admin:assembleDebug --no-daemon --stacktrace
 
       - name: Verify APK
         run: |
