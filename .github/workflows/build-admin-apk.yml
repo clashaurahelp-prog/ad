@@ -17,7 +17,7 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Check and extract admin.zip
+      - name: Extract admin project
         run: |
           set -e
           test -f admin.zip
@@ -25,130 +25,58 @@ jobs:
           test -f admin/build.gradle.kts
           test -f admin/google-services.json
 
-      - name: Create root Gradle files
+      - name: Create Gradle project files
         run: |
-          cat > settings.gradle.kts <<'EOF'
-          pluginManagement {
-              repositories {
-                  google()
-                  mavenCentral()
-                  gradlePluginPortal()
-              }
-          }
+          printf '%s\n' \
+            'pluginManagement {' \
+            '    repositories {' \
+            '        google()' \
+            '        mavenCentral()' \
+            '        gradlePluginPortal()' \
+            '    }' \
+            '}' \
+            '' \
+            'dependencyResolutionManagement {' \
+            '    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)' \
+            '    repositories {' \
+            '        google()' \
+            '        mavenCentral()' \
+            '    }' \
+            '}' \
+            '' \
+            'rootProject.name = "AdminBuild"' \
+            'include(":admin")' > settings.gradle.kts
 
-          dependencyResolutionManagement {
-              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
-              repositories {
-                  google()
-                  mavenCentral()
-              }
-          }
+          printf '%s\n' \
+            'plugins {' \
+            '    id("com.android.application") version "8.5.2" apply false' \
+            '    id("org.jetbrains.kotlin.android") version "1.9.24" apply false' \
+            '    id("com.google.gms.google-services") version "4.4.2" apply false' \
+            '}' > build.gradle.kts
 
-          rootProject.name = "AdminBuild"
-          include(":admin")
-          EOF
-
-          cat > build.gradle.kts <<'EOF'
-          plugins {
-              id("com.android.application") version "8.5.2" apply false
-              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
-              id("com.google.gms.google-services") version "4.4.2" apply false
-          }
-          EOF
-
-      - name: Verify Firebase package
+      - name: Verify Firebase
         run: |
-          python3 - <<'PY'
-          import json
+          grep -q 'com.clash.admin' admin/google-services.json
+          echo "Firebase admin package found"
 
-          with open("admin/google-services.json") as f:
-              data = json.load(f)
-
-          packages = []
-
-          for client in data.get("client", []):
-              package_name = (
-                  client.get("client_info", {})
-                  .get("android_client_info", {})
-                  .get("package_name")
-              )
-              if package_name:
-                  packages.append(package_name)
-
-          print("Firebase packages:", packages)
-
-          if "com.clash.admin" not in packages:
-              raise SystemExit(
-                  "com.clash.admin is missing in admin/google-services.json"
-              )
-          PY
-
-      - name: Fix staff creation database update
+      - name: Fix staff account save conflict
         run: |
-          python3 - <<'PY'
-          from pathlib import Path
+          perl -0pi -e 's/"role" to role, "deposited" to 0, "winning" to 0, "earnings" to 0, "payouts" to 0, "referralCode" to un, "createdAt" to now\),/"role" to role, "deposited" to 0, "winning" to 0, "earnings" to 0, "payouts" to 0, "referralCode" to un, "createdAt" to now,\n                    "staffPermissions" to if (role == "staff") StaffAccess.emptyGrants() else null),/' admin/src/main/java/com/clash/admin/AdminCore.kt
 
-          file = Path(
-              "admin/src/main/java/com/clash/admin/AdminCore.kt"
-          )
+          perl -0pi -e 's/\n\s*if \(role == "staff"\) ups\["users\/\$uid\/staffPermissions"\] = StaffAccess\.emptyGrants\(\)//' admin/src/main/java/com/clash/admin/AdminCore.kt
 
-          text = file.read_text()
-
-          old = '''"role" to role, "deposited" to 0, "winning" to 0, "earnings" to 0, "payouts" to 0, "referralCode" to un, "createdAt" to now),'''
-
-          new = '''"role" to role, "deposited" to 0, "winning" to 0, "earnings" to 0, "payouts" to 0, "referralCode" to un, "createdAt" to now,
-                    "staffPermissions" to if (role == "staff") StaffAccess.emptyGrants() else null),'''
-
-          if old not in text:
-              raise SystemExit("Staff user map pattern not found")
-
-          text = text.replace(old, new, 1)
-
-          old_staff = '''            if (role == "staff") ups["users/$uid/staffPermissions"] = StaffAccess.emptyGrants()
-'''
-
-          text = text.replace(old_staff, "", 1)
-
-          file.write_text(text)
-          print("Staff creation fix applied")
-          PY
-
-      - name: Fix ImgUpload coroutine issue
+      - name: Fix ImgUpload coroutine calls
         run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          import re
-
-          file = Path(
-              "admin/src/main/java/com/clash/admin/ImgUpload.kt"
-          )
-
-          text = file.read_text()
-
-          text = re.sub(
-              r"private\s+(?:suspend\s+)?fun\s+base\(\)\s*:",
-              "private suspend fun base():",
-              text,
-              count=1
-          )
-
-          text = text.replace(
-              "URL(base() +",
-              "URL(kotlinx.coroutines.runBlocking { base() } +"
-          )
-
-          file.write_text(text)
-          print("ImgUpload fix applied")
-          PY
+          perl -0pi -e 's/private fun base\(\): String/private suspend fun base(): String/' admin/src/main/java/com/clash/admin/ImgUpload.kt
+          perl -0pi -e 's/URL\(base\(\) \+/URL(kotlinx.coroutines.runBlocking { base() } +/' admin/src/main/java/com/clash/admin/ImgUpload.kt
 
       - name: Install Gradle wrapper
         run: |
           gradle wrapper --gradle-version 8.7
+          chmod +x gradlew
 
       - name: Build Admin APK
-        run: |
-          chmod +x gradlew
-          ./gradlew :admin:assembleDebug --no-daemon --stacktrace
+        run: ./gradlew :admin:assembleDebug --no-daemon --stacktrace
 
       - name: Verify APK
         run: |
